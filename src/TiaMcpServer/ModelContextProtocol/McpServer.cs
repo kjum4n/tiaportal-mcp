@@ -287,12 +287,12 @@ namespace TiaMcpServer.ModelContextProtocol
 
         [McpServerTool(Name = "OpenProject", Title = "Open project/session", Destructive = true, Idempotent = true, OpenWorld = false), Description("Open a local project (.apXX) or local session (.alsXX) in the connected TIA Portal and make it the current project. Closes the project or session that is open first. Needs a prior Connect; OpenTiaProject connects and opens in one call")]
         public static ResponseOpenProject OpenProject(
-            [Description("projectpath: full path of the .apXX project or .alsXX session file on the machine running this server")] string projectpath)
+            [Description("path: full path of the .apXX project or .alsXX session file on the machine running this server")] string path)
         {
             try
             {
                 // get project extension
-                string extension = Path.GetExtension(projectpath).ToLowerInvariant();
+                string extension = Path.GetExtension(path).ToLowerInvariant();
 
                 // use regex to check if extension is .ap\d+ or .als\d+
                 if (!Regex.IsMatch(extension, @"^\.ap\d+$") &&
@@ -308,12 +308,12 @@ namespace TiaMcpServer.ModelContextProtocol
                 // closed when another has to be opened (Portal.OpenProject/OpenSession decide).
                 if (extension.StartsWith(".ap"))
                 {
-                    success = Portal.OpenProject(projectpath, out wasAlreadyOpen);
+                    success = Portal.OpenProject(path, out wasAlreadyOpen);
                 }
                 if (extension.StartsWith(".als"))
                 {
                     Portal.CloseProject();
-                    success = Portal.OpenSession(projectpath, out wasAlreadyOpen);
+                    success = Portal.OpenSession(path, out wasAlreadyOpen);
                 }
 
                 if (success)
@@ -321,8 +321,8 @@ namespace TiaMcpServer.ModelContextProtocol
                     return new ResponseOpenProject
                     {
                         Message = wasAlreadyOpen
-                            ? $"Project '{projectpath}' was already open and is used"
-                            : $"Project '{projectpath}' opened",
+                            ? $"Project '{path}' was already open and is used"
+                            : $"Project '{path}' opened",
                         Meta = new JsonObject
                         {
                             ["timestamp"] = DateTime.Now,
@@ -332,12 +332,12 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
                 else
                 {
-                    throw new McpException($"Failed to open project '{projectpath}'");
+                    throw new McpException($"Failed to open project '{path}'");
                 }
             }
             catch (Exception ex) when (ex is not McpException)
             {
-                throw new McpException($"Unexpected error opening project '{projectpath}': {ex.Message}", ex);
+                throw new McpException($"Unexpected error opening project '{path}': {ex.Message}", ex);
             }
         }
 
@@ -525,7 +525,7 @@ namespace TiaMcpServer.ModelContextProtocol
         [McpServerTool(Name = "OpenTiaProject", Title = "Connect/open a project", Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true),
          Description("Connect to TIA Portal if not already connected, open the given project or session, and return the 'portalId' plus the device and PLC software paths the other tools need. Replaces the Connect then OpenProject then GetProjectTree sequence")]
         public static async Task<ResponseOpenTiaProject> OpenTiaProject(
-            [Description("projectpath: full path of the .apXX project or .alsXX session file on the machine running this server")] string projectpath,
+            [Description("path: full path of the .apXX project or .alsXX session file on the machine running this server")] string path,
             [Description("portalId: process id of the TIA Portal instance to open it in (see 'GetPortals'). Leave empty when at most one instance is running")] int? portalId = null,
             CancellationToken cancellationToken = default)
         {
@@ -549,7 +549,7 @@ namespace TiaMcpServer.ModelContextProtocol
                 // Everything after attaching runs scoped to that instance and under its lock.
                 return await Portal.RunScopedAsync(
                     attachedId,
-                    () => new ValueTask<ResponseOpenTiaProject>(OpenAndDescribe(projectpath, attachedId, wasAttached)),
+                    () => new ValueTask<ResponseOpenTiaProject>(OpenAndDescribe(path, attachedId, wasAttached)),
                     cancellationToken);
             }
             catch (PortalException pex)
@@ -558,7 +558,7 @@ namespace TiaMcpServer.ModelContextProtocol
             }
             catch (Exception ex) when (ex is not McpException)
             {
-                throw new McpException($"Unexpected error opening '{projectpath}': {ex.Message}", ex);
+                throw new McpException($"Unexpected error opening '{path}': {ex.Message}", ex);
             }
         }
 
@@ -628,10 +628,37 @@ namespace TiaMcpServer.ModelContextProtocol
                     throw new McpException($"Unknown kind '{kind}'. Use 'type' or 'block'.");
                 }
 
+                // The pull tools put the files under the localized system folder.
+                // Preserve support for flat folders and preview only the requested group.
+                var software = Portal.GetPlcSoftware(softwarePath)
+                    ?? throw new McpException($"PLC software not found at '{softwarePath}'.");
+                var systemName = isType ? software.TypeGroup.Name : software.BlockGroup.Name;
+                var systemFolder = Path.Combine(importPath, systemName);
+                if (Directory.Exists(systemFolder))
+                {
+                    var segments = groupPath.Replace('\\', '/').Split(['/'], StringSplitOptions.RemoveEmptyEntries);
+                    if (segments.Any(s => s.Trim(' ', '.').Length == 0 || s.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+                    {
+                        throw new McpException("Invalid preview group path.");
+                    }
+
+                    if (segments.FirstOrDefault()?.Equals(systemName, StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        segments = segments.Skip(1).ToArray();
+                    }
+
+                    groupPath = string.Join("/", segments);
+                    importPath = Path.Combine(new[] { systemFolder }.Concat(segments).ToArray());
+                    if (!Directory.Exists(importPath))
+                    {
+                        throw new McpException($"Import directory '{importPath}' does not exist.");
+                    }
+                }
+
                 var names = Directory
                     .GetFiles(importPath, "*.*", SearchOption.TopDirectoryOnly)
                     .Where(f => PreviewExtensions.Contains(Path.GetExtension(f)))
-                    .Select(f => Path.GetFileNameWithoutExtension(f))
+                    .Select(Siemens.Portal.PreviewName)
                     .Where(n => !string.IsNullOrEmpty(n))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
@@ -652,7 +679,8 @@ namespace TiaMcpServer.ModelContextProtocol
                         continue;
                     }
 
-                    var sameGroup = IsSameGroup(existing.Path, groupPath);
+                    var parent = existing.Path.Substring(0, existing.Path.Length - existing.Name.Length).TrimEnd('/');
+                    var sameGroup = string.Equals(parent, groupPath, StringComparison.OrdinalIgnoreCase);
 
                     items.Add(new ResponseImportPreviewItem
                     {
@@ -664,7 +692,7 @@ namespace TiaMcpServer.ModelContextProtocol
                             ? "Already exists in the target group; importOption 'Override' replaces it."
                             : isType
                                 ? "A PLC data type name must be unique across the whole PLC. This import fails even with " +
-                                  $"'Override' - target '{Parent(existing.Path)}' instead, or rename the type."
+                                  $"'Override' - target '{parent}' instead, or rename the type."
                                 : $"A block of this name already exists at '{existing.Path}'; importing here may collide on the block number."
                     });
                 }

@@ -100,15 +100,7 @@ namespace TiaMcpServer.Siemens
         {
             foreach (var context in _contexts.Values.ToList())
             {
-                try
-                {
-                    (context.Project as Project)?.Close();
-                }
-                catch (Exception)
-                {
-                    // Console.WriteLine($"Error closing the project: {ex.Message}");
-                }
-
+                // Server shutdown detaches the client. Only CloseProject should close a user's project.
                 Forget(context);
             }
         }
@@ -240,6 +232,13 @@ namespace TiaMcpServer.Siemens
 
             try
             {
+                // The UI or another Openness client may have replaced the project
+                // since our last request. Never call Close on a stale wrapper.
+                if (Current is PortalContext context)
+                {
+                    RefreshProject(context);
+                }
+
                 var open = FindOpenProject(projectPath);
 
                 if (open != null)
@@ -281,8 +280,9 @@ namespace TiaMcpServer.Siemens
 
                 return _project != null;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                _logger?.LogError(ex, "Could not open project {ProjectPath}", projectPath);
                 return false;
             }
         }

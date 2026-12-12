@@ -55,9 +55,9 @@ namespace TiaMcpServer.ModelContextProtocol
                 var depth = Math.Max(1, Math.Min(3, maxDepth));
                 var tally = new CrossRefTally();
 
-                var result = Portal.GetCrossReferences(softwarePath, objectPath, objectKind, parsedFilter);
+                var result = Portal.GetReferenceSources(softwarePath, objectPath, objectKind, parsedFilter);
 
-                var sources = result.Sources.Select(s => ToSource(s, depth, tally)).ToList();
+                var sources = result.Select(s => ToSource(s, depth, tally)).ToList();
 
                 var target = string.IsNullOrEmpty(objectPath) ? softwarePath : objectPath;
 
@@ -188,16 +188,18 @@ namespace TiaMcpServer.ModelContextProtocol
                 }
 
                 var target = matches[0];
-                var result = Portal.GetCrossReferences(softwarePath, target.Path, target.Kind, CrossReferenceFilter.AllObjects);
+                var sources = Portal.GetReferenceSources(softwarePath, target.Path, target.Kind, CrossReferenceFilter.AllObjects);
 
-                var users = result.Sources
-                    .SelectMany(source => source.References.Select(reference => new ResponseUsage
+                var users = sources
+                    .SelectMany(source => source.References)
+                    .Where(reference => reference.Locations.Any(location => location.ReferenceType == ReferenceType.UsedBy))
+                    .Select(reference => new ResponseUsage
                     {
                         UsedBy = reference.Name,
                         Path = reference.Path,
                         Address = reference.Address,
                         TypeName = reference.TypeName
-                    }))
+                    })
                     .GroupBy(u => $"{u.Path}|{u.UsedBy}|{u.Address}")
                     .Select(g => g.First())
                     .OrderBy(u => u.Path, StringComparer.OrdinalIgnoreCase)

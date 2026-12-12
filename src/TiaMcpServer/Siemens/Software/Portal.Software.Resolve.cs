@@ -279,6 +279,19 @@ namespace TiaMcpServer.Siemens
 
         #endregion
 
+        // TIA allows '/' inside object names. Try the deepest group first, then
+        // move separators into the literal name until the complete path is matched.
+        private static IEnumerable<(string ParentPath, string Name)> ObjectPathSplits(string path)
+        {
+            var value = NormalizeGroupPath(path);
+            for (var i = value.LastIndexOf('/'); i > 0; i = value.LastIndexOf('/', i - 1))
+            {
+                yield return (value.Substring(0, i), value.Substring(i + 1));
+            }
+
+            yield return (string.Empty, value);
+        }
+
         #region selectors for the block and type hierarchies
 
         private static IEnumerable<PlcBlockGroup> BlockSubgroups(PlcBlockGroup group) => group.Groups;

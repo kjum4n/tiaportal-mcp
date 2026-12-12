@@ -53,11 +53,43 @@ namespace TiaMcpServer.Siemens
                     var service = provider.GetService<CrossReferenceService>()
                         ?? throw new PortalException(PortalErrorCode.NotSupported,
                             $"'{(string.IsNullOrEmpty(objectPath) ? softwarePath : objectPath)}' does not provide cross references. " +
-                            "Watch tables, force tables and external sources have none; blocks, types, groups, tags and tag tables do.");
+                            "For a tag table, use 'WhereUsed' to check its individual tags.");
 
                     return service.GetCrossReferences(filter);
                 },
                 ("softwarePath", softwarePath), ("objectPath", objectPath), ("objectKind", objectKind), ("filter", filter));
+        }
+
+        // A table may not expose a cross-reference service in V21. In that case
+        // query each tag directly without resolving its path again for every row.
+        internal List<SourceObject> GetReferenceSources(string softwarePath, string objectPath,
+            string objectKind, CrossReferenceFilter filter)
+        {
+            return Operation.Run(_logger, nameof(GetReferenceSources), PortalErrorCode.NotFound,
+                () =>
+                {
+                    var provider = ResolveCrossReferenceProvider(softwarePath, objectPath, objectKind);
+                    var service = provider.GetService<CrossReferenceService>();
+                    if (service != null)
+                    {
+                        return service.GetCrossReferences(filter).Sources.ToList();
+                    }
+
+                    if (provider is PlcTagTable table)
+                    {
+                        return table.Tags.SelectMany(tag =>
+                        {
+                            var tagService = tag.GetService<CrossReferenceService>()
+                                ?? throw new PortalException(PortalErrorCode.NotSupported,
+                                    $"Tag '{tag.Name}' does not provide cross references.");
+                            return tagService.GetCrossReferences(filter).Sources;
+                        }).ToList();
+                    }
+
+                    throw new PortalException(PortalErrorCode.NotSupported,
+                        $"'{(string.IsNullOrEmpty(objectPath) ? softwarePath : objectPath)}' does not provide cross references.");
+                },
+                ("softwarePath", softwarePath), ("objectPath", objectPath), ("objectKind", objectKind));
         }
 
         /// <summary>

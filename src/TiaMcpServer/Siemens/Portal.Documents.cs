@@ -416,106 +416,17 @@ namespace TiaMcpServer.Siemens
         public bool ExportAsDocuments(string softwarePath, string blockPath, string exportPath, bool keepStructure = false)
         {
             _logger?.LogInformation($"Exporting block as documents by path: {blockPath}");
-            var success = false;
-            try
-            {
-                if (IsProjectNull())
-                {
-                    throw new PortalException(PortalErrorCode.InvalidState, "No project is open in TIA Portal");
-                }
+            RequireTiaVersion(20, nameof(ExportAsDocuments));
+            var block = GetBlock(softwarePath, blockPath)
+                ?? throw new PortalException(PortalErrorCode.NotFound, $"Block not found at '{blockPath}'.");
+            var directory = BlockSourceDirectory(block, ResolveSoftwareRoot(exportPath, softwarePath), keepStructure);
 
-                if (Engineering.TiaMajorVersion < 20)
-                {
-                    throw new PortalException(PortalErrorCode.InvalidState, "ExportAsDocuments requires TIA Portal V20 or newer");
-                }
-
-                exportPath = ResolveSoftwareRoot(exportPath, softwarePath);
-
-                var softwareContainer = GetSoftwareContainer(softwarePath);
-                if (softwareContainer?.Software is PlcSoftware plcSoftware)
-                {
-                    if (plcSoftware != null)
-                    {
-                        // Export code blocks as documents
-                        // https://docs.tia.siemens.cloud/r/en-us/v20/creating-and-managing-blocks/exporting-and-importing-blocks-in-simatic-sd-format-s7-1200-s7-1500/exporting-and-importing-blocks-in-simatic-sd-format-s7-1200-s7-1500
-
-                        var groupPath = blockPath.Contains("/") ? blockPath.Substring(0, blockPath.LastIndexOf("/")) : string.Empty;
-                        var blockName = blockPath.Contains("/") ? blockPath.Substring(blockPath.LastIndexOf("/") + 1) : blockPath;
-
-                        var group = GetPlcBlockGroupByPath(softwarePath, groupPath);
-
-                        //group?.Blocks.ForEach(b => Console.WriteLine($"Block: {b.Name}, Type: {b.GetType().Name}"));
-
-                        // join exportPath and groupPath
-                        if (!Directory.Exists(exportPath))
-                        {
-                            Directory.CreateDirectory(exportPath);
-                        }
-
-                        if (keepStructure && !string.IsNullOrEmpty(groupPath))
-                        {
-                            exportPath = Path.Combine(exportPath, groupPath);
-
-                            if (!Directory.Exists(exportPath))
-                            {
-                                Directory.CreateDirectory(exportPath);
-                            }
-                        }
-
-                        try
-                        {
-                            // delete files s7dcl/s7res if already exists
-                            // The block is found by its real name; only the files get a file-safe name.
-                            var fileBaseName = FileNames.Safe(blockName);
-                            var blockFiles7dclPath = Path.Combine(exportPath, $"{fileBaseName}.s7dcl");
-                            if (File.Exists(blockFiles7dclPath))
-                            {
-                                File.Delete(blockFiles7dclPath);
-                            }
-                            var blockFiles7resPath = Path.Combine(exportPath, $"{fileBaseName}.s7res");
-                            if (File.Exists(blockFiles7resPath))
-                            {
-                                File.Delete(blockFiles7resPath);
-                            }
-
-                            var result = group?.Blocks.Find(blockName)?.ExportAsDocuments(new DirectoryInfo(exportPath), fileBaseName);
-
-                            if (result != null && result.State == DocumentResultState.Success)
-                            {
-                                success = true;
-                            }
-                        }
-                        catch (EngineeringNotSupportedException ex)
-                        {
-                            // The export or import of blocks with mixed programming languages is not possible
-                            throw new PortalException(PortalErrorCode.ExportFailed, $"EngineeringNotSupportedException at block '{blockName}'. {ex.Message}", null, ex);
-                        }
-                        catch (Exception ex)
-                        {
-                            throw new PortalException(PortalErrorCode.ExportFailed, $"Exception at block '{blockName}'. {ex.Message}", null, ex);
-                        }
-
-                    }
-
-                }
-
-
-            }
-            catch (Exception ex)
-            {
-                var pex = ex as PortalException ?? new PortalException(PortalErrorCode.ExportFailed, "Export failed", null, ex);
-
-                pex.Data["softwarePath"] = softwarePath;
-                pex.Data["blockPath"] = blockPath;
-                pex.Data["exportPath"] = exportPath;
-
-                _logger?.LogError(pex, "ExportAsDocuments failed for {SoftwarePath} {BlockPath} -> {ExportPath}", softwarePath, blockPath, exportPath);
-                throw pex;
-            }
-            return success;
+            WriteDocuments(directory, block.Name, blockPath, block.ProgrammingLanguage.ToString(),
+                name => block.ExportAsDocuments(new DirectoryInfo(directory), name),
+                warning => _logger?.LogWarning("{Warning}", warning));
+            return true;
         }
 
-        // TIA portal crashes when exporting blocks as documents, :-(
         #endregion
     }
 

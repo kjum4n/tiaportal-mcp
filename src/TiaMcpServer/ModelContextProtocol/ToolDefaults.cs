@@ -26,7 +26,7 @@ namespace TiaMcpServer.ModelContextProtocol
     /// </summary>
     public static class ToolDefaults
     {
-        public const string ProjectPath = "projectPath";
+        public const string ProjectPath = "path";
         public const string SoftwarePath = "softwarePath";
         public const string ExportPath = "exportPath";
         public const string ImportPath = "importPath";
@@ -151,6 +151,12 @@ namespace TiaMcpServer.ModelContextProtocol
             next => (context, cancellationToken) =>
             {
                 var name = context.Params?.Name;
+
+                if (name is "OpenProject" or "OpenTiaProject" or "TiaConnect" or "TiaInit"
+                    && context.Params?.Arguments is { } supplied)
+                {
+                    PromptArguments.RenameLegacyArguments(supplied, new[] { ProjectPath });
+                }
 
                 string[]? names = null;
                 lock (_presetArguments)

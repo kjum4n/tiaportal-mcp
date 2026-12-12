@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using TiaMcpServer.Git;
 
 namespace TiaMcpServer.Siemens
@@ -889,16 +890,33 @@ namespace TiaMcpServer.Siemens
             return result;
         }
 
+        // The filename is sanitized on export. SIMATIC SD keeps the original object
+        // name (including slashes) in its declaration.
+        internal static string PreviewName(string file)
+        {
+            if (Path.GetExtension(file).Equals(".s7dcl", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var line in File.ReadLines(file))
+                {
+                    var match = Regex.Match(line,
+                        @"^\s*(?:FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+(?:""([^""]+)""|([^\s:;]+))",
+                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    if (match.Success)
+                    {
+                        return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+                    }
+                }
+            }
+
+            return Path.GetFileNameWithoutExtension(file);
+        }
+
         /// <summary>
-        /// What importing one file would do. The object name is taken from the file name, which is
-        /// how ExportPlcProgram wrote it; an object that is found in the project is overwritten, one
-        /// that is not is created. When the group itself cannot be read (no project, software or
-        /// group found, or Openness fails) the answer is 'unknown': a missing object and a failed
-        /// lookup must not look the same.
+        /// An unreadable group is unknown, not evidence that a new object will be created.
         /// </summary>
         private PlannedProgramItem PlanProgramFile(string softwarePath, ProgramFile file, Dictionary<string, HashSet<string>?> groupNames)
         {
-            var name = Path.GetFileNameWithoutExtension(file.File);
+            var name = PreviewName(file.File);
             var path = file.GroupPath.Length == 0 ? name : file.GroupPath + "/" + name;
             var isType = file.Kind == ProgramFileKind.UdtSource || file.Kind == ProgramFileKind.DocumentType;
             var key = (isType ? "type:" : "block:") + file.GroupPath;

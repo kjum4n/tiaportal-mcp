@@ -63,12 +63,17 @@ namespace TiaMcpServer.Siemens
                             $"Unknown kind '{kind}'. Allowed: any, {string.Join(", ", LookupKinds)}.");
                     }
 
-                    // A caller may paste a full path back in; only the leaf can match a name.
-                    var leaf = name.Contains("/") ? name.Substring(name.LastIndexOf('/') + 1) : name;
+                    // Preserve literal slashes. A full path and a bare name can both be returned by TIA.
+                    var exact = Collect(softwarePath, kind, name, exactOnly: true);
+                    if (exact.Count > 0 || !name.Contains("/"))
+                    {
+                        return exact.Count > 0 ? exact : Collect(softwarePath, kind, name, exactOnly: false);
+                    }
 
-                    var exact = Collect(softwarePath, kind, leaf, exactOnly: true);
+                    var leaf = name.Substring(name.LastIndexOf('/') + 1);
+                    var candidates = Collect(softwarePath, kind, leaf, exactOnly: false);
 
-                    return exact.Count > 0 ? exact : Collect(softwarePath, kind, leaf, exactOnly: false);
+                    return candidates.Where(m => m.Path.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
                 },
                 ("softwarePath", softwarePath), ("name", name), ("kind", kind));
         }

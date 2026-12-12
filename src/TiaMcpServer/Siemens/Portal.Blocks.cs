@@ -29,41 +29,46 @@ namespace TiaMcpServer.Siemens
                 return null;
             }
 
-            var softwareContainer = GetSoftwareContainer(softwarePath);
-            if (softwareContainer?.Software is PlcSoftware plcSoftware)
+            var software = GetPlcSoftware(softwarePath);
+            if (software == null)
             {
-                var blockGroup = plcSoftware?.BlockGroup;
+                return null;
+            }
 
-                if (blockGroup is not null)
+            var (root, rest) = ResolveBlockRoot(software, blockPath);
+            if (root == null)
+            {
+                return null;
+            }
+
+            PlcBlockGroup? regexGroup = null;
+            var (groupPath, pattern) = SplitPath(rest);
+            foreach (var (parent, name) in ObjectPathSplits(rest))
+            {
+                var group = WalkGroups<PlcBlockGroup>(root, parent, BlockSubgroups, g => g.Name);
+                if (parent == groupPath)
                 {
-                    var path = blockPath.Contains("/") ? blockPath.Substring(0, blockPath.LastIndexOf("/")) : string.Empty;
-                    var regexName = blockPath.Contains("/") ? blockPath.Substring(blockPath.LastIndexOf("/") + 1) : blockPath;
+                    regexGroup = group;
+                }
 
-                    PlcBlock? block = null;
+                var block = group?.Blocks.FirstOrDefault(b => b.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (block != null)
+                {
+                    return block;
+                }
+            }
 
-                    var group = GetPlcBlockGroupByPath(softwarePath, path);
-                    if (group is not null)
-                    {
-                        if (regexName.IndexOfAny(_regexChars) >= 0)
-                        {
-                            try
-                            {
-                                var regex = new Regex(regexName, RegexOptions.IgnoreCase);
-                                block = group.Blocks.FirstOrDefault(b => regex.IsMatch(b.Name)) as PlcBlock;
-                            }
-                            catch (Exception)
-                            {
-                                // Invalid regex, return null
-                                return null;
-                            }
-                        }
-                        else
-                        {
-                            block = group.Blocks.FirstOrDefault(b => b.Name.Equals(regexName, StringComparison.OrdinalIgnoreCase));
-                        }
-
-                        return block;
-                    }
+            // Retain regex lookup only when there was no literal match.
+            if (regexGroup != null && pattern.IndexOfAny(_regexChars) >= 0)
+            {
+                try
+                {
+                    var regex = new Regex(pattern, RegexOptions.IgnoreCase);
+                    return regexGroup.Blocks.FirstOrDefault(b => regex.IsMatch(b.Name));
+                }
+                catch (ArgumentException)
+                {
+                    return null;
                 }
             }
 

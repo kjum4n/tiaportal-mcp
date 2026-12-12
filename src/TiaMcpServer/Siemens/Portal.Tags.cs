@@ -97,9 +97,11 @@ namespace TiaMcpServer.Siemens
         /// </summary>
         private string TagTableExportFile(PlcTagTable table)
         {
-            var path = GetTagTablePath(table, includeSystemRoot: true, includeUnit: false).Replace('/', '\\');
+            var path = GetTagTablePath(table, includeSystemRoot: true, includeUnit: false);
+            var folder = path.Substring(0, path.Length - table.Name.Length).Replace('/', '\\');
 
-            return Path.Combine(UnitExportDirectory(UnitOfTagTable(table), string.Empty), path + PlcProgram.XmlExtension);
+            return Path.Combine(UnitExportDirectory(UnitOfTagTable(table), string.Empty), folder,
+                FileNames.Safe(table.Name) + PlcProgram.XmlExtension);
         }
 
         /// <summary>The software unit a tag table lies in, or null for the PLC software level.</summary>
@@ -174,10 +176,16 @@ namespace TiaMcpServer.Siemens
             return Operation.Run(_logger, nameof(GetTagTable), PortalErrorCode.NotFound,
                 () =>
                 {
-                    var (groupPath, tableName) = SplitPath(tagTablePath);
-                    var group = GetTagTableGroupByPath(softwarePath, groupPath);
+                    foreach (var (parent, name) in ObjectPathSplits(tagTablePath))
+                    {
+                        var table = GetTagTableGroupByPath(softwarePath, parent)?.TagTables.Find(name);
+                        if (table != null)
+                        {
+                            return table;
+                        }
+                    }
 
-                    return group?.TagTables.Find(tableName);
+                    return null;
                 },
                 ("softwarePath", softwarePath), ("tagTablePath", tagTablePath));
         }
@@ -206,7 +214,7 @@ namespace TiaMcpServer.Siemens
                     var rootName = pathWithRoot.Split('\\')[0];
                     var target = keepStructure
                         ? Path.Combine(exportPath, TagTableExportFile(table))
-                        : Path.Combine(exportPath, UnitExportDirectory(UnitOfTagTable(table), string.Empty), rootName, $"{table.Name}.xml");
+                        : Path.Combine(exportPath, UnitExportDirectory(UnitOfTagTable(table), string.Empty), rootName, $"{FileNames.Safe(table.Name)}.xml");
 
                     var directory = Path.GetDirectoryName(target);
                     if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
@@ -244,7 +252,7 @@ namespace TiaMcpServer.Siemens
             return Operation.Run(_logger, nameof(GetTag), PortalErrorCode.NotFound,
                 () =>
                 {
-                    var (tablePath, tagName) = SplitPath(tagPath);
+                    var (tablePath, _) = SplitPath(tagPath);
 
                     if (string.IsNullOrEmpty(tablePath))
                     {
@@ -252,11 +260,35 @@ namespace TiaMcpServer.Siemens
                             $"'{tagPath}' does not name a tag table. Use 'TableName/TagName', or 'Group/TableName/TagName'.");
                     }
 
-                    var table = GetTagTable(softwarePath, tablePath)
-                        ?? throw new PortalException(PortalErrorCode.NotFound,
-                            $"Tag table not found at '{tablePath}'. Use 'GetTagTables' to list the available tables.");
+                    var foundTable = false;
+                    foreach (var (parent, name) in ObjectPathSplits(tagPath))
+                    {
+                        if (parent.Length == 0)
+                        {
+                            break;
+                        }
 
-                    return table.Tags.Find(tagName);
+                        var table = GetTagTable(softwarePath, parent);
+                        if (table == null)
+                        {
+                            continue;
+                        }
+
+                        foundTable = true;
+                        var tag = table.Tags.Find(name);
+                        if (tag != null)
+                        {
+                            return tag;
+                        }
+                    }
+
+                    if (!foundTable)
+                    {
+                        throw new PortalException(PortalErrorCode.NotFound,
+                            $"Tag table not found at '{tablePath}'. Use 'GetTagTables' to list the available tables.");
+                    }
+
+                    return null;
                 },
                 ("softwarePath", softwarePath), ("tagPath", tagPath));
         }

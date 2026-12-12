@@ -156,13 +156,21 @@ namespace TiaMcpServer.ModelContextProtocol
         /// </summary>
         public static void RenameLegacyArguments(IDictionary<string, JsonElement> arguments, IEnumerable<string> declaredNames)
         {
-            if (arguments.TryGetValue(LegacyProjectPath, out var legacy)
-                && declaredNames.Contains("path")
-                && !declaredNames.Contains(LegacyProjectPath)
-                && (!arguments.TryGetValue("path", out var current) || ToolDefaults.IsOmitted(current)))
+            if (!declaredNames.Contains("path") || declaredNames.Contains(LegacyProjectPath))
             {
-                arguments["path"] = legacy;
-                arguments.Remove(LegacyProjectPath);
+                return;
+            }
+
+            foreach (var key in new[] { LegacyProjectPath, "projectpath" })
+            {
+                if (arguments.TryGetValue(key, out var legacy))
+                {
+                    if (!arguments.TryGetValue("path", out var current) || ToolDefaults.IsOmitted(current))
+                    {
+                        arguments["path"] = legacy;
+                    }
+                    arguments.Remove(key);
+                }
             }
         }
 

@@ -8,7 +8,7 @@ namespace TiaMcpServer.ModelContextProtocol
         #region Software Unit Templates
 
         [McpServerPrompt(Name = "GetSoftwareUnits"), Description("List the software units of a PLC software")]
-        public static string GetSoftwareUnits(string softwarePath, bool includeContent = false)
+        public static string GetSoftwareUnits(string softwarePath, string includeContent = "false")
         {
             return $@"List the software units and safety units of a PLC software.
 

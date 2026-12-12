@@ -370,7 +370,7 @@ namespace TiaMcpServer.Siemens
                     {
                         throw new PortalException(PortalErrorCode.NotSupported,
                             $"Block '{block.Name}' cannot be generated as a source: {reason}. " +
-                            "Use 'ExportXmlBlock' for SimaticML or 'ExportAsDocuments' for a source document instead.");
+                            "Use 'GetXmlBlock' for SimaticML or 'GetDocumentsBlock' for a source document instead.");
                     }
 
                     RequireGeneratable(block.IsConsistent, block.IsKnowHowProtected, "Block", block.Name);
@@ -1026,8 +1026,9 @@ namespace TiaMcpServer.Siemens
     /// <summary>What a whole-PLC source generation produced.</summary>
     public class GeneratedSourcesResult
     {
-        /// <summary>The extension that marks a file as coming from a PLC data type.</summary>
-        private const string TypeExtension = ".udt";
+        // XML and SIMATIC SD use the same extensions for types and blocks.
+        private static bool IsType(GeneratedSource file) =>
+            file.Language == "UDT" || file.Format == ".udt";
 
         /// <summary>The 'Language' of a file that is a PLC tag table, so it is neither counted as a block nor as a type.</summary>
         public const string TagTableLanguage = "TagTable";
@@ -1060,8 +1061,8 @@ namespace TiaMcpServer.Siemens
             {
                 var written = new Dictionary<string, int>
                 {
-                    ["blocks"] = Files.Count(f => !TableLanguages.Contains(f.Language) && f.Format != TypeExtension),
-                    ["types"] = Files.Count(f => !TableLanguages.Contains(f.Language) && f.Format == TypeExtension)
+                    ["blocks"] = Files.Count(f => !TableLanguages.Contains(f.Language) && !IsType(f)),
+                    ["types"] = Files.Count(f => !TableLanguages.Contains(f.Language) && IsType(f))
                 };
 
                 // Only a table export has these areas, so the response of every other export is unchanged.
