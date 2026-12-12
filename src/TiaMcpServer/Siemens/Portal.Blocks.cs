@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace TiaMcpServer.Siemens
 {
@@ -494,7 +495,49 @@ namespace TiaMcpServer.Siemens
                         ?? throw new PortalException(PortalErrorCode.NotFound,
                             $"Block group not found at '{groupPath}'.");
 
-                    return group.Blocks.CreateFB(name, autoNumber, number, parsedLanguage);
+                    if (!autoNumber && number <= 0)
+                    {
+                        throw new PortalException(PortalErrorCode.InvalidParams, "An explicit FB number must be positive.");
+                    }
+
+                    if (parsedLanguage.ToString() == "ProDiag")
+                    {
+                        return group.Blocks.CreateFB(name, autoNumber, number, parsedLanguage);
+                    }
+
+                    if (parsedLanguage != ProgrammingLanguage.LAD && parsedLanguage != ProgrammingLanguage.FBD
+                        && parsedLanguage != ProgrammingLanguage.STL && parsedLanguage != ProgrammingLanguage.SCL)
+                    {
+                        throw new PortalException(PortalErrorCode.InvalidParams,
+                            $"Cannot create an empty {parsedLanguage} FB. For GRAPH, copy a compiled GRAPH template with CopyBlock.");
+                    }
+
+                    // V21 limits CreateFB to ProDiag. Import an empty SimaticML block for ordinary languages.
+                    var directory = CreateTempExportDirectory();
+                    try
+                    {
+                        var file = new FileInfo(Path.Combine(directory, "FB.xml"));
+                        var attributes = new XElement("AttributeList",
+                            new XElement("AutoNumber", autoNumber),
+                            new XElement("Name", name),
+                            new XElement("Namespace", ""),
+                            autoNumber ? null : new XElement("Number", number),
+                            new XElement("ProgrammingLanguage", parsedLanguage.ToString()));
+                        var block = new XElement("SW.Blocks.FB", new XAttribute("ID", "0"), attributes);
+                        if (parsedLanguage == ProgrammingLanguage.SCL)
+                        {
+                            var unit = new XElement("AttributeList",
+                                new XElement("ProgrammingLanguage", parsedLanguage.ToString()));
+                            block.Add(new XElement("ObjectList", new XElement("SW.Blocks.CompileUnit",
+                                new XAttribute("ID", "1"), new XAttribute("CompositionName", "CompileUnits"), unit)));
+                        }
+                        new XDocument(new XElement("Document", block)).Save(file.FullName);
+                        return group.Blocks.Import(file, ImportOptions.None).OfType<FB>().Single();
+                    }
+                    finally
+                    {
+                        DeleteTempExportDirectory(directory);
+                    }
                 },
                 ("softwarePath", softwarePath), ("groupPath", groupPath), ("name", name), ("language", language));
         }
@@ -517,6 +560,16 @@ namespace TiaMcpServer.Siemens
                         ?? throw new PortalException(PortalErrorCode.NotFound,
                             $"Block group not found at '{groupPath}'.");
 
+                    // V21 accepts number zero even in auto mode, then fails compilation with DB0.
+                    if (autoNumber)
+                    {
+                        number = NextDbNumber(GetBlocks(softwarePath).OfType<DataBlock>().Select(db => db.Number));
+                    }
+                    else if (number <= 0)
+                    {
+                        throw new PortalException(PortalErrorCode.InvalidParams, "An explicit DB number must be positive.");
+                    }
+
                     return group.Blocks.CreateInstanceDB(name, autoNumber, number, instanceOfName);
                 },
                 ("softwarePath", softwarePath), ("groupPath", groupPath), ("name", name), ("instanceOfName", instanceOfName));
@@ -524,24 +577,48 @@ namespace TiaMcpServer.Siemens
 
         #endregion
 
-        // From the former Portal.MoveCopy.cs:
-        // Copy and move for program blocks and PLC data types.
-        // CopyType, MoveType and TransferType live in Portal.Types.cs; the guards and temp-directory
-        // helpers below are shared by both.
-        //
-        // Callers: the CopyBlock / MoveBlock / CopyType / MoveType tools in
-        // McpServer.Blocks.cs and McpServer.Types.cs, registered only under '--allow-write'. Affected API: none
-        // existing - all members are new. File I/O: each call writes one temporary .xml under the
-        // OS temp directory and removes it in a finally block; no caller-visible file is produced.
-        //
-        // Openness has no move or copy API for blocks and types: PlcBlockComposition.CreateFrom
-        // only accepts a library MasterCopy or a library type version, never another block. These
-        // operations are therefore composed from export -> import -> (for move) delete the source.
-        // Two consequences the caller sees:
-        // - the object must be consistent, because TIA Portal refuses to export inconsistent ones;
-        // - the exported XML carries the block number, so importing into the same PLC can hit a
-        // number collision, which surfaces as ImportFailed rather than being pre-validated.
-        // Renaming during a copy is deliberately not offered - it would mean rewriting the XML.
+        internal static int NextDbNumber(IEnumerable<int> numbers)
+        {
+            var used = new HashSet<int>(numbers);
+            return Enumerable.Range(1, 65535).First(n => !used.Contains(n));
+        }
+
+        private string TransferName(string original, string? newName, bool move)
+        {
+            if (move)
+            {
+                // Another request's transaction cannot protect a delete on this thread.
+                if (_transactionThreadId != System.Environment.CurrentManagedThreadId)
+                {
+                    throw new PortalException(PortalErrorCode.InvalidState, "Moving requires an active TIA Portal transaction.");
+                }
+
+                return original;
+            }
+
+            var name = newName ?? original + "_Copy";
+            EnsureValidName(name);
+            if (string.Equals(name, original, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new PortalException(PortalErrorCode.InvalidParams, "The copy requires a distinct PLC-wide name.");
+            }
+
+            return name;
+        }
+
+        internal static void PrepareCopy(FileInfo file, string name)
+        {
+            var document = XDocument.Load(file.FullName, LoadOptions.PreserveWhitespace);
+            var attributes = document.Root?.Elements().Single(e => e.Name.LocalName.StartsWith("SW.", StringComparison.Ordinal))
+                .Element("AttributeList") ?? throw new InvalidDataException("Missing object attributes.");
+            attributes.SetElementValue("Name", name);
+            attributes.Element("Number")?.Remove();
+            if (attributes.Element("AutoNumber") != null)
+            {
+                attributes.SetElementValue("AutoNumber", true);
+            }
+            document.Save(file.FullName, SaveOptions.DisableFormatting);
+        }
 
         #region guards
 
@@ -612,10 +689,10 @@ namespace TiaMcpServer.Siemens
         #region blocks
 
         /// <param name="overwrite">Replace an object of the same name already in the target group.</param>
-        public PlcBlock CopyBlock(string softwarePath, string blockPath, string targetGroupPath, bool overwrite = false)
+        public PlcBlock CopyBlock(string softwarePath, string blockPath, string targetGroupPath, bool overwrite = false, string? newName = null)
         {
             return Operation.Run(_logger, nameof(CopyBlock), PortalErrorCode.ImportFailed,
-                () => TransferBlock(softwarePath, blockPath, targetGroupPath, overwrite, false),
+                () => TransferBlock(softwarePath, blockPath, targetGroupPath, overwrite, false, newName),
                 ("softwarePath", softwarePath), ("blockPath", blockPath), ("targetGroupPath", targetGroupPath));
         }
 
@@ -626,7 +703,7 @@ namespace TiaMcpServer.Siemens
                 ("softwarePath", softwarePath), ("blockPath", blockPath), ("targetGroupPath", targetGroupPath));
         }
 
-        private PlcBlock TransferBlock(string softwarePath, string blockPath, string targetGroupPath, bool overwrite, bool deleteSource)
+        private PlcBlock TransferBlock(string softwarePath, string blockPath, string targetGroupPath, bool overwrite, bool deleteSource, string? newName = null)
         {
             var source = GetBlock(softwarePath, blockPath)
                 ?? throw new PortalException(PortalErrorCode.NotFound,
@@ -645,7 +722,7 @@ namespace TiaMcpServer.Siemens
                 ?? throw new PortalException(PortalErrorCode.NotFound,
                     $"Block group not found at '{targetGroupPath}'. Use 'GetSoftwareTree' to discover valid group paths.");
 
-            var name = source.Name;
+            var name = TransferName(source.Name, newName, deleteSource);
             var directory = CreateTempExportDirectory();
 
             try
@@ -653,13 +730,18 @@ namespace TiaMcpServer.Siemens
                 var file = new FileInfo(Path.Combine(directory, FileNames.Safe(name) + ".xml"));
 
                 source.Export(file, ExportOptions.None);
-                targetGroup.Blocks.Import(file, overwrite ? ImportOptions.Override : ImportOptions.None);
-
-                // Only after a successful import, so a failed move never loses the original.
+                // The PLC enforces global names. Only release the original inside a rollback-capable transaction.
                 if (deleteSource)
                 {
                     source.Delete();
                 }
+                else
+                {
+                    PrepareCopy(file, name);
+                }
+
+                var replace = overwrite && targetGroup.Blocks.Find(name) != null;
+                targetGroup.Blocks.Import(file, replace ? ImportOptions.Override : ImportOptions.None);
             }
             finally
             {

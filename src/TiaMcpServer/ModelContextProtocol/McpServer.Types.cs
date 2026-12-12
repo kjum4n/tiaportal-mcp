@@ -186,16 +186,17 @@ namespace TiaMcpServer.ModelContextProtocol
 
         [WriteTool]
         [McpServerTool(Name = "CopyType", Title = "Copy type", Destructive = true, OpenWorld = false, UseStructuredContent = true),
-         Description("Copy a PLC data type (UDT) into another type group of the same PLC software. Implemented as export plus import because Openness has no copy operation, so the type must be consistent")]
+         Description("Copy a PLC data type (UDT) into another type group of the same PLC software. Requires a consistent type and a unique copy name (default suffix _Copy)")]
         public static ResponseCreated CopyType(
             [Description("softwarePath: defines the path in the project structure to the PLC software")] string softwarePath,
             [Description("typePath: root-relative path of the type to copy, e.g. Common/CarrierRegister/ML_SubstratState")] string typePath,
             [Description("targetGroupPath: root-relative type group that receives the copy; empty means the PLC data types root")] string targetGroupPath,
-            [Description("overwrite: replace a type of the same name already in the target group (default false)")] bool overwrite = false)
+            [Description("overwrite: replace a type of the same name already in the target group (default false)")] bool overwrite = false,
+            [Description("newName: unique PLC-wide copy name, defaults to the source name plus _Copy")] string? newName = null)
         {
             return Guarded(nameof(CopyType), () =>
             {
-                var type = Portal.CopyType(softwarePath, typePath, targetGroupPath, overwrite);
+                var type = Portal.CopyType(softwarePath, typePath, targetGroupPath, overwrite, newName);
                 var newPath = JoinPath(targetGroupPath, type.Name);
 
                 return new ResponseCreated
@@ -211,7 +212,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         [WriteTool]
         [McpServerTool(Name = "MoveType", Title = "Move type", Destructive = true, OpenWorld = false, UseStructuredContent = true),
-         Description("Move a PLC data type (UDT) into another type group of the same PLC software. Implemented as export, import and deleting the original; the original is only removed after the import succeeds")]
+         Description("Move a PLC data type (UDT) into another type group of the same PLC software. Requires a TIA transaction to roll back removal if import fails")]
         public static ResponseRenamed MoveType(
             [Description("softwarePath: defines the path in the project structure to the PLC software")] string softwarePath,
             [Description("typePath: root-relative path of the type to move")] string typePath,

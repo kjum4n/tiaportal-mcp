@@ -99,7 +99,7 @@ namespace TiaMcpServer.Siemens
             (string Key, object? Value)[] context)
         {
             var pex = ex as PortalException
-                      ?? new PortalException(failCode, $"{operation} failed", null, ex);
+                      ?? new PortalException(failCode, $"{operation} failed. {ImportErrors.Describe(ex)}", null, ex);
 
             // Inner frames win: an inner Run already recorded the most specific context.
             foreach (var (key, value) in context)

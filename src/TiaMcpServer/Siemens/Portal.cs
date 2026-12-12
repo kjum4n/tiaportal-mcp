@@ -838,6 +838,8 @@ namespace TiaMcpServer.Siemens
 
         #endregion
 
+        private int _transactionThreadId;
+
         // From the former Portal.Transactions.cs:
         // Atomic, undoable write scopes.
         //
@@ -905,7 +907,16 @@ namespace TiaMcpServer.Siemens
 
                 using (transaction)
                 {
-                    var result = body();
+                    _transactionThreadId = System.Environment.CurrentManagedThreadId;
+                    T result;
+                    try
+                    {
+                        result = body();
+                    }
+                    finally
+                    {
+                        _transactionThreadId = 0;
+                    }
 
                     // Only reached when the body did not throw. Without this call the using
                     // block rolls the transaction back on dispose.

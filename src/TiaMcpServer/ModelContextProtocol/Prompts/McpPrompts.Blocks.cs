@@ -131,7 +131,7 @@ Common parameter values:
 - softwarePath: defines the path in the project structure to the PLC software
 - groupPath: root-relative block group that receives the FB; empty uses the Program blocks root
 - name: name of the new function block, without a slash
-- language: programming language such as LAD (default), FBD, STL, SCL or GRAPH
+- language: programming language LAD (default), FBD, STL, SCL or ProDiag. GRAPH requires a compiled template
 - autoNumber: let TIA Portal assign the block number (default true)
 - number: explicit block number, used only when autoNumber is false
 
@@ -167,9 +167,9 @@ Use the CreateInstanceDB tool with these parameters:
         }
 
         [McpServerPrompt(Name = "CopyBlock"), Description("Copy a block into another block group")]
-        public static string CopyBlock(string softwarePath, string blockPath, string targetGroupPath, string overwrite = "false")
+        public static string CopyBlock(string softwarePath, string blockPath, string targetGroupPath, string overwrite = "false", string newName = "")
         {
-            return $@"Copy a program block into another block group of the same PLC software. Implemented as export plus import because Openness has no copy operation, so the block must be consistent and keeps its block number (requires the server started with '--allow-write').
+            return $@"Copy a program block into another block group of the same PLC software. Requires a consistent block. The copy receives a new number and a unique name (default suffix _Copy) (requires the server started with '--allow-write').
 
 Common parameter values:
 - softwarePath: defines the path in the project structure to the PLC software
@@ -181,13 +181,14 @@ Use the CopyBlock tool with these parameters:
 - softwarePath: {softwarePath}
 - blockPath: {blockPath}
 - targetGroupPath: {targetGroupPath}
-- overwrite: {NormalizeBool(overwrite)}";
+- overwrite: {NormalizeBool(overwrite)}
+- newName: {newName} (omit if empty)";
         }
 
         [McpServerPrompt(Name = "MoveBlock"), Description("Move a block into another block group")]
         public static string MoveBlock(string softwarePath, string blockPath, string targetGroupPath, string overwrite = "false")
         {
-            return $@"Move a program block into another block group of the same PLC software. Implemented as export, import and deleting the original; the original is only removed after the import succeeds (requires the server started with '--allow-write').
+            return $@"Move a program block into another block group of the same PLC software. Requires a TIA transaction to roll back removal if import fails (requires the server started with '--allow-write').
 
 Common parameter values:
 - softwarePath: defines the path in the project structure to the PLC software
@@ -295,9 +296,9 @@ Use the RenameType tool with these parameters:
         }
 
         [McpServerPrompt(Name = "CopyType"), Description("Copy a PLC data type into another type group")]
-        public static string CopyType(string softwarePath, string typePath, string targetGroupPath, string overwrite = "false")
+        public static string CopyType(string softwarePath, string typePath, string targetGroupPath, string overwrite = "false", string newName = "")
         {
-            return $@"Copy a PLC data type (UDT) into another type group of the same PLC software. Implemented as export plus import because Openness has no copy operation, so the type must be consistent (requires the server started with '--allow-write').
+            return $@"Copy a PLC data type (UDT) into another type group of the same PLC software. Requires a consistent type and a unique copy name (default suffix _Copy) (requires the server started with '--allow-write').
 
 Common parameter values:
 - softwarePath: defines the path in the project structure to the PLC software
@@ -309,13 +310,14 @@ Use the CopyType tool with these parameters:
 - softwarePath: {softwarePath}
 - typePath: {typePath}
 - targetGroupPath: {targetGroupPath}
-- overwrite: {NormalizeBool(overwrite)}";
+- overwrite: {NormalizeBool(overwrite)}
+- newName: {newName} (omit if empty)";
         }
 
         [McpServerPrompt(Name = "MoveType"), Description("Move a PLC data type into another type group")]
         public static string MoveType(string softwarePath, string typePath, string targetGroupPath, string overwrite = "false")
         {
-            return $@"Move a PLC data type (UDT) into another type group of the same PLC software. Implemented as export, import and deleting the original; the original is only removed after the import succeeds (requires the server started with '--allow-write').
+            return $@"Move a PLC data type (UDT) into another type group of the same PLC software. Requires a TIA transaction to roll back removal if import fails (requires the server started with '--allow-write').
 
 Common parameter values:
 - softwarePath: defines the path in the project structure to the PLC software

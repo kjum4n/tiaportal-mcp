@@ -313,10 +313,10 @@ namespace TiaMcpServer.Siemens
 
         #region types
 
-        public PlcType CopyType(string softwarePath, string typePath, string targetGroupPath, bool overwrite = false)
+        public PlcType CopyType(string softwarePath, string typePath, string targetGroupPath, bool overwrite = false, string? newName = null)
         {
             return Operation.Run(_logger, nameof(CopyType), PortalErrorCode.ImportFailed,
-                () => TransferType(softwarePath, typePath, targetGroupPath, overwrite, false),
+                () => TransferType(softwarePath, typePath, targetGroupPath, overwrite, false, newName),
                 ("softwarePath", softwarePath), ("typePath", typePath), ("targetGroupPath", targetGroupPath));
         }
 
@@ -327,7 +327,7 @@ namespace TiaMcpServer.Siemens
                 ("softwarePath", softwarePath), ("typePath", typePath), ("targetGroupPath", targetGroupPath));
         }
 
-        private PlcType TransferType(string softwarePath, string typePath, string targetGroupPath, bool overwrite, bool deleteSource)
+        private PlcType TransferType(string softwarePath, string typePath, string targetGroupPath, bool overwrite, bool deleteSource, string? newName = null)
         {
             var source = GetType(softwarePath, typePath)
                 ?? throw new PortalException(PortalErrorCode.NotFound,
@@ -346,7 +346,7 @@ namespace TiaMcpServer.Siemens
                 ?? throw new PortalException(PortalErrorCode.NotFound,
                     $"Type group not found at '{targetGroupPath}'. Use 'GetSoftwareTree' to discover valid group paths.");
 
-            var name = source.Name;
+            var name = TransferName(source.Name, newName, deleteSource);
             var directory = CreateTempExportDirectory();
 
             try
@@ -354,12 +354,18 @@ namespace TiaMcpServer.Siemens
                 var file = new FileInfo(Path.Combine(directory, FileNames.Safe(name) + ".xml"));
 
                 source.Export(file, ExportOptions.None);
-                targetGroup.Types.Import(file, overwrite ? ImportOptions.Override : ImportOptions.None);
-
+                // The PLC enforces global names. Only release the original inside a rollback-capable transaction.
                 if (deleteSource)
                 {
                     source.Delete();
                 }
+                else
+                {
+                    PrepareCopy(file, name);
+                }
+
+                var replace = overwrite && targetGroup.Types.Find(name) != null;
+                targetGroup.Types.Import(file, replace ? ImportOptions.Override : ImportOptions.None);
             }
             finally
             {

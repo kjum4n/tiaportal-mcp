@@ -286,7 +286,7 @@ namespace TiaMcpServer.ModelContextProtocol
             [Description("softwarePath: defines the path in the project structure to the PLC software")] string softwarePath,
             [Description("groupPath: root-relative block group that receives the FB; empty uses the Program blocks root")] string groupPath,
             [Description("name: name of the new function block, without a slash")] string name,
-            [Description("language: programming language such as LAD (default), FBD, STL, SCL or GRAPH")] string language = "LAD",
+            [Description("language: programming language LAD (default), FBD, STL, SCL or ProDiag. GRAPH requires a compiled template")] string language = "LAD",
             [Description("autoNumber: let TIA Portal assign the block number (default true)")] bool autoNumber = true,
             [Description("number: explicit block number, used only when autoNumber is false")] int number = 0)
         {
@@ -321,16 +321,17 @@ namespace TiaMcpServer.ModelContextProtocol
 
         [WriteTool]
         [McpServerTool(Name = "CopyBlock", Title = "Copy block", Destructive = true, OpenWorld = false, UseStructuredContent = true),
-         Description("Copy a program block into another block group of the same PLC software. Implemented as export plus import because Openness has no copy operation, so the block must be consistent and keeps its block number")]
+         Description("Copy a program block into another block group of the same PLC software. Requires a consistent block. The copy receives a new number and a unique name (default suffix _Copy)")]
         public static ResponseCreated CopyBlock(
             [Description("softwarePath: defines the path in the project structure to the PLC software")] string softwarePath,
             [Description("blockPath: root-relative path of the block to copy, e.g. 1_Tests/FC_Block_1")] string blockPath,
             [Description("targetGroupPath: root-relative block group that receives the copy; empty means the Program blocks root")] string targetGroupPath,
-            [Description("overwrite: replace a block of the same name already in the target group (default false)")] bool overwrite = false)
+            [Description("overwrite: replace a block of the same name already in the target group (default false)")] bool overwrite = false,
+            [Description("newName: unique PLC-wide copy name, defaults to the source name plus _Copy")] string? newName = null)
         {
             return Guarded(nameof(CopyBlock), () =>
             {
-                var block = Portal.CopyBlock(softwarePath, blockPath, targetGroupPath, overwrite);
+                var block = Portal.CopyBlock(softwarePath, blockPath, targetGroupPath, overwrite, newName);
                 var newPath = JoinPath(targetGroupPath, block.Name);
 
                 return new ResponseCreated
@@ -346,7 +347,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         [WriteTool]
         [McpServerTool(Name = "MoveBlock", Title = "Move block", Destructive = true, OpenWorld = false, UseStructuredContent = true),
-         Description("Move a program block into another block group of the same PLC software. Implemented as export, import and deleting the original; the original is only removed after the import succeeds")]
+         Description("Move a program block into another block group of the same PLC software. Requires a TIA transaction to roll back removal if import fails")]
         public static ResponseRenamed MoveBlock(
             [Description("softwarePath: defines the path in the project structure to the PLC software")] string softwarePath,
             [Description("blockPath: root-relative path of the block to move, e.g. 1_Tests/FC_Block_1")] string blockPath,
