@@ -1,7 +1,10 @@
 ﻿using Siemens.Engineering;
+using Siemens.Engineering.HW;
 using Siemens.Engineering.SW.Blocks;
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 
 namespace TiaMcpServer.ModelContextProtocol
 {
@@ -19,13 +22,32 @@ namespace TiaMcpServer.ModelContextProtocol
                     attributes.Add(new Attribute
                     {
                         Name = attr.Name,
-                        Value = value,
+                        Value = ToAttributeValue(value),
                         AccessMode = Enum.GetName(typeof(EngineeringAttributeAccessMode), attr.AccessMode)
                     });
                 }
             }
 
             return attributes;
+        }
+
+        // File system roots and CultureInfo.Parent can reference themselves. Snapshot the
+        // values before JSON serialization, keeping every project language.
+        private static object? ToAttributeValue(object? value)
+        {
+            return value switch
+            {
+                FileSystemInfo path => path.FullName,
+                MultilingualText text => text.Items.Select(item => new
+                {
+                    Language = item.Language.Culture.Name,
+                    Text = item.Text
+                }).ToList(),
+                // Items link back to their container. Return references without walking the graph.
+                DeviceItem item => item.Name,
+                DeviceItemAssociation items => items.Select(child => child.Name).ToList(),
+                _ => value
+            };
         }
 
         /// <summary>
