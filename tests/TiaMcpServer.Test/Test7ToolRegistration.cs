@@ -414,6 +414,7 @@ namespace TiaMcpServer.Test
         }
 
         [TestMethod]
+        [DataRow("ImportPlcExcel")]
         [DataRow("OverwritePlcProgram")]
         [DataRow("ImportPlcProgramChanges")]
         [DataRow("TiaPush")]

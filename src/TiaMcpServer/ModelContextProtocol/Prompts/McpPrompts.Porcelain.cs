@@ -207,7 +207,7 @@ Use the TiaPullForceTable tool with these parameters:
 - forceTablePath: {forceTablePath}";
         }
 
-        [McpServerPrompt(Name = "TiaPullSoftwareUnits"), Description("Pull the software units, all or by regular expression on the unit name, into the export folder")]
+        [McpServerPrompt(Name = "TiaPullSoftwareUnits"), Description("Pull all software units or filter names by regular expression")]
         public static string TiaPullSoftwareUnits(string softwarePath, string exportPath, string regexName = "")
         {
             return $@"Pull the software units of one PLC software out of TIA Portal into the export folder, like 'tia pull softwareunits <regex>'. The blocks and PLC data types of every unit are written in the formats of <exportPath>/tia.json into <exportPath>/<softwarePath>/Software units/<unit>/Program blocks/... and .../PLC data types/..., the layout TiaPull writes for the units. The PLC software level is not pulled. Safety units are not exported and are named in 'Skipped'. Tag tables of units are pulled by TiaPullTagTables.

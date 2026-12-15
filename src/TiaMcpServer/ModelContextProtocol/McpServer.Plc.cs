@@ -317,12 +317,17 @@ namespace TiaMcpServer.ModelContextProtocol
                 ? $"{Environment.NewLine}Not imported: {preview.Ignored.Count} file(s) are ignored."
                 : string.Empty;
 
-            var result = await server.ElicitAsync(new ElicitRequestParams
-            {
-                Message =
+            return await ConfirmWriteAsync(server,
                     $"Import {preview.Planned.Count} file(s) into '{softwarePath}' of the open TIA Portal project? " +
                     $"{overwrites} existing object(s) will be overwritten.{Environment.NewLine}" +
-                    string.Join(Environment.NewLine, listed) + notImported,
+                    string.Join(Environment.NewLine, listed) + notImported, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async Task<bool> ConfirmWriteAsync(SdkMcpServer server, string message, CancellationToken cancellationToken)
+        {
+            var result = await server.ElicitAsync(new ElicitRequestParams
+            {
+                Message = message,
                 RequestedSchema = new ElicitRequestParams.RequestSchema
                 {
                     Properties = new Dictionary<string, ElicitRequestParams.PrimitiveSchemaDefinition>
