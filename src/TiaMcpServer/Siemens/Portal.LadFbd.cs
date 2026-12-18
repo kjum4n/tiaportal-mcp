@@ -26,7 +26,7 @@ namespace TiaMcpServer.Siemens
         {
             if (_portal == null || _project is not ITransactionSupport project)
                 throw new InvalidOperationException("Open a project with transaction support.");
-            var name = document.Root!.Element("SW.Blocks.FC")!.Element("AttributeList")!.Element("Name")!.Value;
+            var name = document.Root!.Elements().Single(x => x.Name.LocalName is "SW.Blocks.FC" or "SW.Blocks.FB").Element("AttributeList")!.Element("Name")!.Value;
             using var access = _portal.ExclusiveAccess("MCP: CreateLadFbd");
             var target = GetPlcBlockGroupByPath(softwarePath, groupPath) ?? throw new InvalidDataException("Missing group.");
             if (GetBlocks(softwarePath).Any(b => string.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase)))

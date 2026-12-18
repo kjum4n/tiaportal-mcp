@@ -32,6 +32,67 @@ namespace TiaMcpServer.Test
         }
 
         [TestMethod]
+        [DataRow("TON", "TON", "TON_TIME")]
+        [DataRow("TOF", "TOF", "TOF_TIME")]
+        [DataRow("TP", "TP", "TP_TIME")]
+        [DataRow("CTU", "CTU", "CTU_INT")]
+        [DataRow("CTD", "CTD", "CTD_INT")]
+        [DataRow("R_TRIG", "PBox", "Bool")]
+        [DataRow("F_TRIG", "NBox", "Bool")]
+        [DataRow("SR", "SR", "Bool")]
+        [DataRow("RS", "RS", "Bool")]
+        public void BuildsStaticMemory(string op, string part, string type)
+        {
+            foreach (var language in new[] { "LAD", "FBD" })
+            {
+                var n = Example();
+                n.Instruction = op;
+                if (op is "CTU" or "CTD" or "SR" or "RS") n.Control = "Ctrl";
+                if (type != "Bool")
+                {
+                    n.Preset = 123;
+                    n.ValueOutput = "Actual";
+                }
+                var doc = LadFbd.Build("Logic", language, [n]);
+                Assert.IsNotNull(doc.Root!.Element("SW.Blocks.FB"));
+                var state = doc.Descendants().Single(e => (string?)e.Attribute("Name") == "Static").Elements().Single();
+                Assert.AreEqual(type, state.Attribute("Datatype")!.Value);
+                Assert.AreEqual("Mem_Run", state.Attribute("Name")!.Value);
+                Assert.IsTrue(doc.Descendants().Any(e => e.Name.LocalName == "Part" && (string?)e.Attribute("Name") == part));
+                if (type == "Bool") continue;
+                var actual = doc.Descendants().Single(e => e.Name.LocalName == "Member" && (string?)e.Attribute("Name") == "Actual");
+                Assert.AreEqual(op.StartsWith("CT") ? "Int" : "Time", actual.Attribute("Datatype")!.Value);
+                Assert.AreEqual(op.StartsWith("CT") ? "123" : "T#123MS",
+                    doc.Descendants().Single(e => e.Name.LocalName == "ConstantValue").Value);
+            }
+        }
+
+        [TestMethod]
+        public void RejectsInvalidState()
+        {
+            var n = Example();
+            void Reject() => Assert.ThrowsExactly<ArgumentException>(() => LadFbd.Build("Logic", "LAD", [n]));
+            n.Instruction = "TON";
+            Reject();
+            n.Preset = -1;
+            Reject();
+            n.Preset = 20;
+            n.Instruction = "CTU";
+            Reject();
+            n.Control = "ResetBtn";
+            n.Preset = 32768;
+            Reject();
+            n.Preset = 10;
+            n.Instance = "run";
+            Reject();
+            n.Instance = "Counter";
+            n.ValueOutput = "Fault";
+            Reject();
+            n.Instruction = "BAD";
+            Reject();
+        }
+
+        [TestMethod]
         public void RejectsInvalidNetworks()
         {
             void Reject(params LogicNetwork[] networks) =>

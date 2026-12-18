@@ -8,6 +8,11 @@ namespace TiaMcpServer.Siemens
 {
     public sealed class LogicNetwork
     {
+        public string Instruction { get; set; } = "BOOL";
+        public int? Preset { get; set; }
+        public string? ValueOutput { get; set; }
+        public string? Control { get; set; }
+        public string? Instance { get; set; }
         public string Output { get; set; } = "";
         public string[][] Branches { get; set; } = Array.Empty<string[]>();
     }
@@ -16,6 +21,17 @@ namespace TiaMcpServer.Siemens
     {
         private const string Root = "http://www.siemens.com/automation/Openness/SW/";
         private static readonly XNamespace F = Root + "NetworkSource/FlgNet/v5";
+        internal static string State(LogicNetwork net) => net.Instance ?? "Mem_" + net.Output;
+
+        internal static string? StateType(LogicNetwork net) => net.Instruction switch
+        {
+            "BOOL" => null,
+            "TON" or "TOF" or "TP" => net.Instruction + "_TIME",
+            "CTU" or "CTD" => net.Instruction + "_INT",
+            "R_TRIG" or "F_TRIG" or "SR" or "RS" => "Bool",
+            _ => throw new ArgumentException("Expected BOOL, TON, TOF, TP, CTU, CTD, R_TRIG, F_TRIG, SR or RS.")
+        };
+
         private static readonly XNamespace S = Root + "Interface/v5";
 
         public static XDocument Build(string name, string language, LogicNetwork[] networks)
@@ -30,7 +46,8 @@ namespace TiaMcpServer.Siemens
             }
             Check(name);
             var inputs = new List<string>();
-            var outputs = new List<string>();
+            var outputs = new List<XElement>();
+            var statics = new List<XElement>();
             var symbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var net in networks)
             {
@@ -38,7 +55,39 @@ namespace TiaMcpServer.Siemens
                     throw new ArgumentException("Specify 1..16 parallel branches per network.");
                 Check(net.Output);
                 if (!symbols.Add(net.Output)) throw new ArgumentException("Repeated output or input/output collision.");
-                outputs.Add(net.Output);
+                outputs.Add(new XElement(S + "Member", new XAttribute("Name", net.Output), new XAttribute("Datatype", "Bool")));
+                var type = StateType(net);
+                bool counter = net.Instruction is "CTU" or "CTD";
+                bool timer = net.Instruction is "TON" or "TOF" or "TP";
+                if (timer || counter)
+                {
+                    if (!net.Preset.HasValue || net.Preset < 0 || (counter && net.Preset > short.MaxValue))
+                        throw new ArgumentException("Specify non-negative preset (timer ms or INT count).");
+                }
+                else if (net.Preset != null) throw new ArgumentException("Unexpected preset.");
+                if (net.ValueOutput != null)
+                {
+                    if (!timer && !counter) throw new ArgumentException("Only timers and counters have ET or CV.");
+                    Check(net.ValueOutput);
+                    if (!symbols.Add(net.ValueOutput)) throw new ArgumentException("Duplicate ET/CV output.");
+                    outputs.Add(new XElement(S + "Member", new XAttribute("Name", net.ValueOutput),
+                        new XAttribute("Datatype", timer ? "Time" : "Int")));
+                }
+                if (type != null)
+                {
+                    string state = State(net);
+                    Check(state);
+                    if (!symbols.Add(state)) throw new ArgumentException($"Duplicate state '{state}'.");
+                    statics.Add(new XElement(S + "Member", new XAttribute("Name", state), new XAttribute("Datatype", type)));
+                }
+                else if (net.Instance != null) throw new ArgumentException("BOOL does not use state.");
+                if (counter || net.Instruction is "SR" or "RS")
+                {
+                    Check(net.Control ?? "");
+                    if (symbols.Add(net.Control!)) inputs.Add(net.Control!);
+                    else if (!inputs.Contains(net.Control!)) throw new ArgumentException("Control must be a BOOL input.");
+                }
+                else if (net.Control != null) throw new ArgumentException("Unexpected control.");
                 foreach (var branch in net.Branches)
                 {
                     if (branch == null || branch.Length < 1 || branch.Length > 16)
@@ -56,13 +105,15 @@ namespace TiaMcpServer.Siemens
             XElement Section(string key, IEnumerable<string> names) =>
                 new XElement(S + "Section", new XAttribute("Name", key),
                     names.Select(n => new XElement(S + "Member", new XAttribute("Name", n), new XAttribute("Datatype", "Bool"))));
-            var sections = new XElement(S + "Sections", Section("Input", inputs), Section("Output", outputs),
-                Section("InOut", Array.Empty<string>()), Section("Temp", Array.Empty<string>()),
+            var sections = new XElement(S + "Sections", Section("Input", inputs), new XElement(S + "Section", new XAttribute("Name", "Output"), outputs),
+                Section("InOut", Array.Empty<string>()),
+                statics.Count == 0 ? null : new XElement(S + "Section", new XAttribute("Name", "Static"), statics),
+                Section("Temp", Array.Empty<string>()),
                 Section("Constant", Array.Empty<string>()),
-                new XElement(S + "Section", new XAttribute("Name", "Return"),
+                statics.Count > 0 ? null : new XElement(S + "Section", new XAttribute("Name", "Return"),
                     new XElement(S + "Member", new XAttribute("Name", "Ret_Val"), new XAttribute("Datatype", "Void"))));
             return new XDocument(new XElement("Document", new XElement("Engineering", new XAttribute("version", "V21")),
-                new XElement("SW.Blocks.FC", new XAttribute("ID", "0"),
+                new XElement(statics.Count == 0 ? "SW.Blocks.FC" : "SW.Blocks.FB", new XAttribute("ID", "0"),
                     new XElement("AttributeList", new XElement("AutoNumber", true), new XElement("Interface", sections),
                         new XElement("MemoryLayout", "Optimized"), new XElement("Name", name), new XElement("Namespace", ""),
                         new XElement("ProgrammingLanguage", language)),
@@ -134,6 +185,42 @@ namespace TiaMcpServer.Siemens
                 int gate = Part("O", feeds.Count);
                 for (int i = 0; i < feeds.Count; i++) Wire(feeds[i], Pin(gate, "in" + (i + 1)));
                 signal = Pin(gate, "out");
+            }
+            var op = net.Instruction;
+            if (op is "R_TRIG" or "F_TRIG")
+            {
+                int edge = Part(op == "R_TRIG" ? "PBox" : "NBox");
+                Wire(signal, Pin(edge, "in"));
+                Wire(Access(State(net)), Pin(edge, "bit"));
+                signal = Pin(edge, "out");
+            }
+            else if (op is "SR" or "RS")
+            {
+                int latch = Part(op);
+                Wire(signal, Pin(latch, op == "SR" ? "s" : "r"));
+                Wire(Access(State(net)), Pin(latch, "operand"));
+                Wire(Access(net.Control!), Pin(latch, op == "SR" ? "r1" : "s1"));
+                signal = Pin(latch, "q");
+            }
+            else if (op != "BOOL")
+            {
+                bool counter = op is "CTU" or "CTD";
+                int box = Part(op);
+                parts.Last().Add(new XAttribute("Version", "1.0"),
+                    new XElement(F + "Instance", new XAttribute("Scope", "LocalVariable"), U(id++),
+                        new XElement(F + "Component", N(State(net)))),
+                    new XElement(F + "TemplateValue", N(counter ? "value_type" : "time_type"),
+                        new XAttribute("Type", "Type"), counter ? "Int" : "Time"));
+                Wire(signal, Pin(box, op == "CTU" ? "CU" : op == "CTD" ? "CD" : "IN"));
+                if (counter) Wire(Access(net.Control!), Pin(box, op == "CTU" ? "R" : "LD"));
+                int literal = id++;
+                accesses.Add(new XElement(F + "Access", U(literal), new XAttribute("Scope", counter ? "LiteralConstant" : "TypedConstant"),
+                    new XElement(F + "Constant", counter ? new XElement(F + "ConstantType", "Int") : null,
+                        new XElement(F + "ConstantValue", counter ? net.Preset.ToString() : $"T#{net.Preset}MS"))));
+                Wire(new XElement(F + "IdentCon", U(literal)), Pin(box, counter ? "PV" : "PT"));
+                if (net.ValueOutput == null) Wire(Pin(box, counter ? "CV" : "ET"), new XElement(F + "OpenCon", U(id++)));
+                else Wire(Pin(box, counter ? "CV" : "ET"), Access(net.ValueOutput));
+                signal = Pin(box, "Q");
             }
             int coil = Part("Coil");
             Wire(signal, Pin(coil, "in"));

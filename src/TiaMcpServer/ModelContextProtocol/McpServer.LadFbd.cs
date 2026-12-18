@@ -10,9 +10,20 @@ namespace TiaMcpServer.ModelContextProtocol
 {
     public static partial class McpServer
     {
+        [WriteTool]
+        [McpServerTool(Name = "EditLadFbdNetwork", Title = "Replace a LAD or FBD network", Destructive = true, OpenWorld = false),
+         Description("Replace one entire 1-based FC/FB network using existing local Input, Output and Static pins only. Use PreviewLadFbd network syntax. First preview and review Before/After. Then pass the returned revision and dryRun=false. Compiles without saving or downloading.")]
+        public static string EditLadFbdNetwork(string softwarePath, string blockPath, int network,
+            LogicNetwork replacement, bool dryRun = true, string revision = "")
+        {
+            WritePolicy.EnsureEnabled(nameof(EditLadFbdNetwork));
+            try { return Portal.EditGraph(softwarePath, blockPath, network, replacement, dryRun, revision); }
+            catch (Exception e) { throw new McpException(ImportErrors.Describe(e), e); }
+        }
+
         [PortalIndependent]
         [McpServerTool(Name = "PreviewLadFbd", Title = "Preview LAD or FBD networks", ReadOnly = true, OpenWorld = false),
-         Description("Build TIA V21 graphical FC XML offline. Each network has output and branches, e.g. { \"output\":\"Run\", \"branches\":[[\"Start\",\"!Fault\"],[\"Manual\"]] }. OR of AND branches. All symbols are local BOOL pins.")]
+         Description("Build TIA V21 graphical FC/FB XML offline. Each network has output and branches, e.g. { \"output\":\"Run\", \"branches\":[[\"Start\",\"!Fault\"],[\"Manual\"]] }. OR of AND branches. Use instruction BOOL (default), TON/TOF/TP (preset ms), CTU/CTD (preset INT and control reset/load), R_TRIG/F_TRIG (edge), SR/RS (control reset/set). Optional valueOutput exposes ET or CV. Stateful networks create FB with static instance (default Mem_output).")]
         public static string PreviewLadFbd(string name, string language, LogicNetwork[] networks)
         {
             try { return LadFbd.Build(name, language, networks).ToString(); }
@@ -21,7 +32,7 @@ namespace TiaMcpServer.ModelContextProtocol
 
         [WriteTool]
         [McpServerTool(Name = "CreateLadFbd", Title = "Create LAD or FBD networks", Destructive = false, OpenWorld = false),
-         Description("Create and compile a new LAD or FBD FC with BOOL pins. Same networks as PreviewLadFbd. dryRun=true returns XML only. Never replaces a block, saves or downloads.")]
+         Description("Create and compile a new LAD or FBD FC or stateful FB. Set instruction to BOOL, TON/TOF/TP (preset ms), CTU/CTD (preset INT, control reset/load), R_TRIG/F_TRIG, SR/RS (control reset/set). Optional valueOutput exposes ET or CV. Same networks as PreviewLadFbd. dryRun=true returns XML only. Never replaces a block, saves or downloads.")]
         public static string CreateLadFbd(string softwarePath, string name, string language, LogicNetwork[] networks,
             string groupPath = "", bool dryRun = true)
         {
@@ -64,6 +75,18 @@ namespace TiaMcpServer.ModelContextProtocol
 
     public static partial class McpPrompts
     {
+        [McpServerPrompt(Name = "EditLadFbdNetwork"), Description("Replace one network after reviewing a preview")]
+        public static string EditLadFbdNetwork(string softwarePath, string blockPath, string network,
+            string replacement, string dryRun = "true", string revision = "") =>
+            $@"Review Before and After before applying. Do not save automatically.
+Use the EditLadFbdNetwork tool with these parameters:
+- softwarePath: {softwarePath}
+- blockPath: {blockPath}
+- network: {network}
+- replacement: {replacement}
+- dryRun: {NormalizeBool(dryRun)}
+- revision: {revision}";
+
         [McpServerPrompt(Name = "PreviewLadFbd"), Description("Preview graphical logic for a new function")]
         public static string PreviewLadFbd(string name, string language, string networks) =>
             $@"Use the PreviewLadFbd tool with these parameters:
